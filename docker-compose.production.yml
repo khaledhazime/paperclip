@@ -1,0 +1,69 @@
+# Zaine OS — Production Docker Compose
+# Deploy: Oracle Cloud ARM VM (Always Free)
+# Access: Cloudflare Tunnel (HTTPS, sem portas abertas)
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${DB_USER:-zaineos}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+      POSTGRES_DB: ${DB_NAME:-zaineos}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-zaineos} -d ${DB_NAME:-zaineos}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    restart: always
+    # Sem portas expostas — acesso apenas interno
+
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      # Core
+      DATABASE_URL: postgres://${DB_USER:-zaineos}:${DB_PASSWORD}@db:5432/${DB_NAME:-zaineos}
+      HOST: "0.0.0.0"
+      PORT: "3100"
+      SERVE_UI: "true"
+      NODE_ENV: production
+
+      # Auth
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET must be set}
+      ZAINEOS_DEPLOYMENT_MODE: "authenticated"
+      ZAINEOS_DEPLOYMENT_EXPOSURE: "public"
+      ZAINEOS_PUBLIC_URL: ${PUBLIC_URL:?PUBLIC_URL must be set}
+
+      # AI Keys
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?ANTHROPIC_API_KEY must be set}
+
+      # DW Zaine — acesso dos agentes ao ERP
+      DW_SERVER: ${DW_SERVER:-}
+      DW_DATABASE: ${DW_DATABASE:-}
+      DW_USER: ${DW_USER:-}
+      DW_PASSWORD: ${DW_PASSWORD:-}
+    volumes:
+      - zaineos-data:/zaineos
+      - ./agents:/app/agents:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: always
+    # Sem portas expostas — Cloudflare Tunnel acessa internamente
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    command: tunnel run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?CLOUDFLARE_TUNNEL_TOKEN must be set}
+    restart: always
+    depends_on:
+      - server
+    network_mode: "service:server"
+
+volumes:
+  pgdata:
+  zaineos-data:
